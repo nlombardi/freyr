@@ -672,6 +672,7 @@ async function init(packageJson, queries, options) {
   Config = _mergeWith(...configStack, (a, b, k) =>
     ['sources', 'check'].includes(k) && [a, b].every(Array.isArray) ? Array.from(new Set(b.concat(a))) : undefined,
   );
+  Config.services = _merge({}, Config.services, freyrCoreConfig.get('services'));
 
   Config.image = _merge(Config.image, options.coverSize);
   Config.concurrency = _merge(Config.concurrency, options.concurrency);
@@ -1036,7 +1037,24 @@ async function init(packageJson, queries, options) {
           keep: true,
         }).writeOnce(async rawAudio => {
           try {
-            audioBytesWritten = await downloadToStream(
+            if (feedMeta.protocol === 'local_file') {
+              trackLogger.log(trackLogger.getText('| ➤ Copying pre-downloaded track...'));
+              audioBytesWritten = await new Promise((resolve, reject) => {
+                let bytes = 0;
+                const src = createReadStream(feedMeta.localPath);
+                const dest = createWriteStream(null, {fd: rawAudio.handle, flags: 'w'});
+                src.on('data', chunk => (bytes += chunk.length));
+                src.on('error', reject);
+                dest.on('error', reject);
+                dest.on('finish', () => {
+                  trackLogger.log(trackLogger.getText('| [✓] Got raw track file'));
+                  fs.unlink(feedMeta.localPath).catch(() => {});
+                  resolve(bytes);
+                });
+                src.pipe(dest);
+              });
+            } else {
+              audioBytesWritten = await downloadToStream(
               _merge(
                 {
                   outputFile: rawAudio,
@@ -1078,6 +1096,7 @@ async function init(packageJson, queries, options) {
                     },
               ),
             );
+            }
           } catch (err) {
             await rawAudio.remove();
             throw err;
@@ -1178,10 +1197,9 @@ async function init(packageJson, queries, options) {
           await ffmpeg.run(
             '-i',
             infile,
-            '-acodec',
-            'aac',
-            '-b:a',
-            options.bitrate,
+            ...(meta.lossless
+              ? ['-acodec', 'alac']
+              : ['-acodec', 'aac', '-b:a', options.bitrate, '-aac_pns', '0']),
             '-ar',
             '44100',
             '-vn',
@@ -1189,8 +1207,6 @@ async function init(packageJson, queries, options) {
             TimeFormat.fromMs(track.duration, 'hh:mm:ss.sss'),
             '-f',
             'ipod',
-            '-aac_pns',
-            '0',
             outfile,
           );
           await fs.writeFile(meta.outFile.handle, ffmpeg.FS('readFile', outfile));
@@ -1239,6 +1255,7 @@ async function init(packageJson, queries, options) {
             track.name.replace(/\s*\((((feat|ft).)|with).+\)/, ''),
             track.album,
             track.duration,
+            track,
           ),
         ).then(sources => {
           if ([undefined, null].includes(sources)) throw new Error(`incompatible source response. recieved [${sources}]`);
@@ -1345,6 +1362,8 @@ async function init(packageJson, queries, options) {
     }
 
     meta.fingerprint = crypto.createHash('md5').update(`${audioSource.source.videoId} ${feedMeta.format_id}`).digest('hex');
+    if (feedMeta.protocol === 'local_file' && (feedMeta.ext === 'flac' || feedMeta.acodec === 'flac'))
+      meta.lossless = true;
     const files = await downloadQueue.push({track, meta, feedMeta, trackLogger}).catch(errObject =>
       Promise.reject({
         meta,

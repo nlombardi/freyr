@@ -224,20 +224,24 @@ export class YouTubeMusic {
                       ? 'playlists'
                       : `other${layerName ? `(${layerName})` : ''}`,
           {
-            contents: (layer.contents || []).map(content => {
-              content = content.musicResponsiveListItemRenderer;
+            contents: (layer.contents || [])
+              .filter(content => content && content.musicResponsiveListItemRenderer)
+              .map(content => {
+                content = content.musicResponsiveListItemRenderer;
 
-              function getItemRuns(item, index) {
-                return walk(item, 'flexColumns', index, 'musicResponsiveListItemFlexColumnRenderer', 'text', 'runs');
-              }
+                function getItemRuns(item, index) {
+                  return walk(item, 'flexColumns', index, 'musicResponsiveListItemFlexColumnRenderer', 'text', 'runs');
+                }
 
-              function getItemText(item, index, run_index = 0) {
-                return getItemRuns(item, index)[run_index].text;
-              }
+                function getItemText(item, index, run_index = 0) {
+                  return getItemRuns(item, index)?.[run_index]?.text;
+                }
 
-              const result = {};
+                const result = {};
 
-              let type = layerName === 'Songs' ? 'song' : getItemText(content, 1).toLowerCase();
+                const rawType = layerName === 'Songs' ? 'song' : getItemText(content, 1)?.toLowerCase();
+                if (!rawType) return {};
+                let type = rawType;
               if (type === 'single') type = 'album';
 
               if (['song', 'video', 'album', 'artist', 'playlist'].includes(type)) result.type = type;
